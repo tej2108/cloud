@@ -98,3 +98,7 @@ Per-person accounts, the search API route, ingest, real data providers, migratio
 - Re-checked after the review fixes: local database flows, database unreachable (pages still render, buttons left out, no connection details in logs), `VERCEL=1` with `USE_LOCAL_DB=1` (saving switched off).
 - Verified on the local database only. The hosted Neon path is type-checked and reviewed by hand but has never run against a database. The `x-forwarded-host` header is trusted by Next.js for its same-host check; whether Vercel lets clients set it was not checked.
 - To switch saving on in production: create a hosted Postgres, set `DATABASE_URL` on the host, redeploy. Until then the site shows "Saving isn't switched on here yet."
+
+## Before merging (2026-12-22)
+- Next.js moved from 16.4.0 to 16.4.6. `npm audit` lists critical holes in 16.4.0, one of them a denial of service through Server Actions, which this phase introduces. Same minor version, no app code changed.
+- Verification re-run on 16.4.6 against the local database and with no database, at phone and desktop widths. All checks passed. The hosted Neon path is still untested.
