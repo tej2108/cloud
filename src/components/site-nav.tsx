@@ -7,7 +7,7 @@ const LINKS = [
   { href: "/", label: "Associations", short: "Index", match: (p: string) => p === "/" || p.startsWith("/brf") },
   { href: "/compare", label: "Compare", match: (p: string) => p.startsWith("/compare") },
   { href: "/analyse", label: "Analyse a report", short: "Analyse", match: (p: string) => p.startsWith("/analyse") },
-  { href: "/method", label: "Method", match: (p: string) => p.startsWith("/method") },
+  { href: "/method", label: "Method", match: (p: string) => p.startsWith("/method"), wide: true },
 ];
 
 function Links({ pathname }: { pathname: string | null }) {
@@ -20,7 +20,7 @@ function Links({ pathname }: { pathname: string | null }) {
             key={l.href}
             href={l.href}
             aria-current={active ? "page" : undefined}
-            className={`relative flex h-full items-center whitespace-nowrap text-sm transition-colors ${
+            className={`relative ${"wide" in l ? "hidden md:flex" : "flex"} h-full items-center whitespace-nowrap text-sm transition-colors ${
               active
                 ? "font-semibold text-ink after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-brand"
                 : "text-ink-2 hover:text-ink"
@@ -28,8 +28,8 @@ function Links({ pathname }: { pathname: string | null }) {
           >
             {"short" in l ? (
               <>
-                <span className="sm:hidden">{l.short}</span>
-                <span className="hidden sm:inline">{l.label}</span>
+                <span className="md:hidden">{l.short}</span>
+                <span className="hidden md:inline">{l.label}</span>
               </>
             ) : (
               l.label
