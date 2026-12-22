@@ -1,5 +1,5 @@
 # Plan: Phase 2a, search from any page and `/api/search`
-Status: draft
+Status: shipped
 Date: 2026-12-22
 Preview: https://claude.ai/artifact/9Asc8qWAX4GGA8Djs6WSsB
 
@@ -72,3 +72,12 @@ This branch starts from `main` and needs nothing from Phase 1. Both change `layo
 
 ## Out of scope
 Ingest and any upload, links in the header search, search filters, rate limiting (the site is behind a login), real association data.
+
+## Owner's decisions (2026-12-22)
+- Approved as shown: search first, ingest planned separately; on phones Method moves out of the top nav and stays in the footer.
+
+## Outcome (2026-12-22)
+- Built by two Sonnet builders, checked by a separate Sonnet verifier in Chromium, then code-reviewed. The verifier failed it on one point: links without https ("Look at hemnet.se/…", `m.hemnet.se/…`) were sent to the server. Fixed, with four review findings: a "Searching…" state, old results can't be clicked while new ones load, "Brf" alone asks for more instead of reporting a miss, and link text inside a message gets the right instruction. The fixes were re-tested in Chromium by the main session, not by the verifier.
+- The panel has a few messages the preview didn't show, and the button is 44px tall at desktop width (the preview drew 40px).
+- Not tested: Safari, Firefox, real phones, screen readers.
+- Found, not changed: a listing link with a broken `%` escape crashes the start page (existing bug in `src/lib/lookup.ts`). Next.js 16.4.0 has published security advisories, two of them critical; 16.5.3 fixes them. That upgrade is its own change.

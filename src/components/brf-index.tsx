@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import type { Grade } from "@/lib/score";
 import { num, pct } from "@/lib/format";
-import { areaMatches, fold, nameScore, parseLookup } from "@/lib/lookup";
+import { areaMatches, fold, parseLookup } from "@/lib/lookup";
+import { matchScore } from "@/lib/search";
 import { GradeChip, SignalPill } from "./grade";
 import { ChevronRight, SearchIcon, SortIcon } from "./icons";
 import { LookupPanel } from "./lookup-panel";
@@ -57,7 +58,7 @@ export function BrfIndex({ rows, intro, aside }: { rows: IndexRow[]; intro: Reac
   const area = lookup.kind === "listing" && !name ? lookup.area : undefined;
 
   const scored = useMemo(
-    () => rows.map((r) => ({ r, s: name ? Math.max(nameScore(name, r.name), fold(r.district).includes(fold(name)) ? 0.6 : 0) : 0 })),
+    () => rows.map((r) => ({ r, s: matchScore(name, r) })),
     [rows, name],
   );
   const matches = useMemo(() => scored.filter((x) => x.s > 0).sort((a, b) => b.s - a.s), [scored]);
