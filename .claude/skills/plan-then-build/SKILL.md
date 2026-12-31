@@ -66,7 +66,7 @@ Spawn a `verifier` (same fallback as above, using `.claude/agents/verifier.md`).
 
 Then run the `code-review` skill on the diff. Fix real findings; for the rest, say why you left them.
 
-If verification fails, fix the cause (yourself for small things, a fresh builder for larger ones) and verify again. Do not report success on a partial pass.
+If verification fails, fix the cause (yourself for small things, a fresh builder for larger ones) and verify again. Pass the exact defects from `.check/result.json` to whoever fixes them, not "try again". Do not report success on a partial pass, and only `npm run check` saying PASS counts as a pass.
 
 ## 6. Ship
 

@@ -28,7 +28,7 @@ Each slice has its own files. No file appears in two slices.
 
 ## Verification
 - [ ] <Check that can fail, e.g. "/compare?a=x&b=y shows both names at 400px with no horizontal scroll">
-- [ ] `npm run build`, lint and `tsc` pass
+- [ ] `npm run check` says PASS
 
 ## Out of scope
 - <Things the owner might expect but this change deliberately leaves alone.>
