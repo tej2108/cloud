@@ -8,6 +8,7 @@
 //   exhausted  still failing after MAX_ATTEMPTS different versions; stop and report it
 //   blocked    a check could not run here, so nothing is proven
 // Only "pass" exits with 0.
+import { createHash } from "node:crypto";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -17,14 +18,21 @@ import { fingerprint } from "./fingerprint.mjs";
 const run = promisify(execFile);
 const MAX_ATTEMPTS = 4;
 const PORT = 3100 + (process.pid % 900); // so two checkouts can be checked at once
-const PAGES = ["/", "/analyse", "/method", "/compare", "/brf/gardesmasen", "/compare?a=gardesmasen&b=ekbacken", "/compare?a=%3Cscript%3E&b=x"];
+// Ordinary pages are found in the build, so a new one is checked without anyone remembering it.
+// List here only what the build can't guess: an example of each [slug] page, and links with odd values.
+const EXAMPLES = ["/brf/gardesmasen", "/compare?a=gardesmasen&b=ekbacken", "/compare?a=%3Cscript%3E&b=x"];
 const WIDTHS = [400, 1280];
 const RESULT = ".check/result.json";
 
 const defects = []; // the work order: what is wrong, where, and what to do
 const notRun = [];
 const passed = [];
-const defect = (check, where, detail, action) => defects.push({ check, where, detail: String(detail).trim().slice(0, 600), action });
+const notes = []; // never a failure, but the owner has to be told
+// `full` is the whole output. It decides whether a second failure is the same one or a new one.
+const defect = (check, where, detail, action, full = detail) =>
+  defects.push({ check, where, detail: String(detail).trim().slice(0, 600), action, id: createHash("sha256").update(`${check}@${where}@${full}`).digest("hex").slice(0, 12) });
+/** Line numbers and timings move on every run, so they don't count as a difference. */
+const steady = (text) => text.replace(/\d+/g, "#").replace(/#(\.#)?\s?(ms|s|min)\b/g, "#");
 
 async function command(check, cmd, args, action) {
   try {
@@ -32,7 +40,8 @@ async function command(check, cmd, args, action) {
     passed.push(check);
     return true;
   } catch (error) {
-    defect(check, `${cmd} ${args.join(" ")}`, `${error.stdout ?? ""}\n${error.stderr ?? ""}`.trim().slice(-600) || error.message, action);
+    const output = `${error.stdout ?? ""}\n${error.stderr ?? ""}`.trim() || error.message;
+    defect(check, `${cmd} ${args.join(" ")}`, output.slice(-600), action, steady(output));
     return false;
   }
 }
@@ -71,6 +80,30 @@ async function vulnerabilities() {
   if (serious.length === 0) passed.push("vulnerabilities");
 }
 
+/** Says so when this branch changed the checks, or told a tool to look away. Passing that way isn't passing. */
+function weakened() {
+  let diff;
+  try { diff = execFileSync("git", ["diff", "origin/main", "--", "src", "scripts", "eslint.config.mjs", "tsconfig.json", ".github/workflows"], { encoding: "utf8", maxBuffer: 20e6, stdio: ["ignore", "pipe", "ignore"] }); } catch { return; } // no origin/main here
+  // git diff leaves out brand new files, so add their lines too.
+  for (const file of execFileSync("git", ["ls-files", "-z", "--others", "--exclude-standard", "--", "src"], { encoding: "utf8" }).split("\0").filter((f) => /\.[cm]?[jt]sx?$/.test(f))) diff += readFileSync(file, "utf8").replace(/^/gm, "+");
+  const rules = [...diff.matchAll(/^diff --git a\/(scripts\/(?:check|fingerprint)\.mjs|eslint\.config\.mjs|tsconfig\.json|\.github\/workflows\/\S+)/gm)].map((m) => m[1]);
+  if (rules.length) notes.push(`This branch changes the checks themselves: ${rules.join(", ")}.`);
+  const hushed = diff.match(/^\+(?!\+\+).*(?:\/\/|\/\*)\s*(?:eslint-disable|@ts-ignore|@ts-expect-error|@ts-nocheck).*$/gm) ?? [];
+  if (hushed.length) notes.push(`This branch silences a tool in ${hushed.length} place(s): ${hushed.map((l) => l.slice(1).trim().slice(0, 80)).join(" | ")}`);
+}
+
+/** Every page in the build, plus EXAMPLES. A [slug] page without an example is a defect. */
+function pages() {
+  const routes = Object.entries(JSON.parse(readFileSync(".next/app-path-routes-manifest.json", "utf8")))
+    .filter(([file, route]) => file.endsWith("/page") && !route.startsWith("/_"))
+    .map(([, route]) => route);
+  for (const route of routes.filter((r) => r.includes("["))) {
+    const shape = new RegExp(`^${route.replace(/\[\[?\.\.\.[^\]]+\]\]?/g, ".+").replace(/\[[^\]]+\]/g, "[^/?]+")}(\\?|$)`);
+    if (!EXAMPLES.some((url) => shape.test(url))) defect("browser", route, "No example address, so this page was never opened.", "Add one to EXAMPLES in scripts/check.mjs.");
+  }
+  return [...new Set([...routes.filter((r) => !r.includes("[")), ...EXAMPLES])];
+}
+
 function loadPlaywright() {
   const roots = [process.cwd(), execFileSync("npm", ["root", "-g"], { encoding: "utf8" }).trim()];
   for (const root of roots) {
@@ -103,9 +136,12 @@ async function browser() {
 
     const path = "/opt/pw-browsers/chromium";
     chrome = await playwright.chromium.launch(existsSync(path) ? { executablePath: path } : {});
+    const urls = pages();
+    opened.push(...urls);
+    const links = new Map(); // address -> the page it was found on
     await Promise.all(WIDTHS.map(async (width) => {
       const context = await chrome.newContext({ viewport: { width, height: 900 }, httpCredentials: login });
-      for (const url of PAGES) {
+      for (const url of urls) {
         const where = `${url} at ${width}px`;
         const page = await context.newPage();
         const errors = [];
@@ -113,12 +149,18 @@ async function browser() {
         page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
         const response = await page.goto(base + url, { waitUntil: "networkidle" });
         if (!response?.ok()) defect("browser", where, `Status ${response?.status()}`, "The page must load.");
-        const seen = await page.evaluate(() => ({ overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth, headings: document.querySelectorAll("h1").length }));
+        const seen = await page.evaluate(() => ({ overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth, headings: document.querySelectorAll("h1").length, links: [...document.querySelectorAll("a[href]")].map((a) => a.href.split("#")[0]) }));
+        for (const link of seen.links) if (link.startsWith(`${base}/`) && !links.has(link)) links.set(link, url);
         if (seen.overflow > 0) defect("browser", where, `Scrolls sideways by ${seen.overflow}px`, "Find the element wider than the screen.");
         if (seen.headings !== 1) defect("browser", where, `${seen.headings} main headings (h1)`, "A page needs exactly one.");
-        if (errors.length) defect("browser", where, errors.join(" | "), "Fix the console error.");
+        if (errors.length) defect("browser", where, errors.join(" | ").replaceAll(base, ""), "Fix the console error.");
         await page.close();
       }
+    }));
+    const authorization = `Basic ${Buffer.from(`${login.username}:${login.password}`).toString("base64")}`;
+    await Promise.all([...links].map(async ([link, from]) => {
+      const status = await fetch(link, { headers: { authorization } }).then((r) => r.status, () => "no answer");
+      if (status !== 200) defect("browser", link.replace(base, ""), `A link on ${from} leads here and answers ${status}.`, "Fix or remove the link.");
     }));
     if (defects.length === before) passed.push("browser");
   } finally {
@@ -127,12 +169,14 @@ async function browser() {
   }
 }
 
+const opened = [];
 const started = Date.now();
 const print = fingerprint();
 let last = {};
 try { last = JSON.parse(readFileSync(RESULT, "utf8")); } catch { /* first run */ }
 
 secrets();
+weakened();
 const [built] = await Promise.all([
   command("build", "npm", ["run", "build"], "Fix the build error."),
   command("lint", "npx", ["eslint", "src", "scripts"], "Fix what eslint names."),
@@ -145,7 +189,7 @@ if (built) {
   notRun.push("types: needs a working build", "browser: needs a working build");
 }
 
-const signature = defects.map((d) => `${d.check}@${d.where}`).sort().join("\n");
+const signature = defects.map((d) => d.id).sort().join(" ");
 const sameFiles = last.fingerprint === print;
 const attempt = last.verdict && last.verdict !== "pass" ? last.attempt + (sameFiles ? 0 : 1) : 1;
 let verdict = "pass";
@@ -161,12 +205,14 @@ if (fingerprint() !== print) {
   notRun.push("The files changed while the checks were running. Run them again.");
 }
 
-const result = { verdict, fingerprint: print, attempt, passed, defects, notRun, signature, finishedAt: new Date().toISOString() };
+const result = { verdict, fingerprint: print, attempt, passed, defects, notRun, notes, opened, signature, finishedAt: new Date().toISOString() };
 mkdirSync(".check", { recursive: true });
 writeFileSync(RESULT, JSON.stringify(result, null, 2));
 
 console.log(`\nVerdict: ${verdict.toUpperCase()} (attempt ${attempt} of ${MAX_ATTEMPTS}, ${Math.round((Date.now() - started) / 1000)}s)`);
 console.log(`Passed: ${passed.join(", ") || "nothing"}`);
+if (opened.length) console.log(`Pages opened: ${opened.join(", ")}`);
 for (const d of defects) console.log(`\nFAILED ${d.check}: ${d.where}\n  ${d.detail}\n  To do: ${d.action}`);
+for (const n of notes) console.log(`\nTELL THE OWNER ${n}`);
 for (const n of notRun) console.log(`\nNOT RUN ${n}`);
 process.exit(verdict === "pass" ? 0 : 1);
